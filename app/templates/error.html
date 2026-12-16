@@ -1,0 +1,5 @@
+{% extends "layout.html" %}
+{% block title %}{{ error.code }} · TriageFlow AI{% endblock %}
+{% block content %}
+<section class="card narrow"><p class="eyebrow">{{ error.code }}</p><h1>{{ error.name }}</h1><p>{{ error.description }}</p><a class="button secondary" href="{{ url_for('main.home') }}">Back to intake</a></section>
+{% endblock %}

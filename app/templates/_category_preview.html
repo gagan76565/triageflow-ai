@@ -1,0 +1,23 @@
+{% macro category_preview(original, options, prefix) %}
+<section class="card category-preview" aria-labelledby="{{ prefix }}-title">
+  <p class="eyebrow">Demo only · Not saved</p>
+  <h2 id="{{ prefix }}-title">Change category</h2>
+  <p class="muted" id="{{ prefix }}-help">Try a different routing category. The original recommendation and sample queue stay unchanged.</p>
+  <noscript><p class="notice">Enable JavaScript to try a temporary category change.</p></noscript>
+  <div class="stack" data-category-preview hidden>
+    <div>
+      <label for="{{ prefix }}-category">Category</label>
+      <select id="{{ prefix }}-category" aria-describedby="{{ prefix }}-help">
+        {% for category, team in options.items() %}
+        <option value="{{ category }}" data-team="{{ team }}"{% if category == original %} selected{% endif %}>{{ category }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <p class="route-preview" role="status" aria-live="polite" aria-atomic="true">
+      <span>Preview route</span>
+      <strong data-preview-route>{{ original }} → {{ options[original] }}</strong>
+    </p>
+    <button type="button" class="button secondary reset-category" disabled>Reset category</button>
+  </div>
+</section>
+{% endmacro %}

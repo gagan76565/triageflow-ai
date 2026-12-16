@@ -1,0 +1,12 @@
+{% extends "layout.html" %}
+{% block title %}Workspace sign-in · TriageFlow AI{% endblock %}
+{% block content %}
+<section class="card narrow"><p class="eyebrow">Private workspace</p><h1>Sign in</h1>
+<form class="stack" method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label for="password">Owner passphrase</label>
+  <input id="password" name="password" type="password" maxlength="1024" required autocomplete="current-password">
+  <button class="button primary">Sign in</button>
+</form>
+</section>
+{% endblock %}

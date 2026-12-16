@@ -1,39 +1,39 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TriageFlow AI</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <style>
-        body { background-color: #0f172a; color: white; }
-    </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{% block title %}TriageFlow AI{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css', v=app_version) }}">
+  {% if demo_mode and request.endpoint in ('main.analyze', 'main.ticket_detail') %}
+  <script src="{{ url_for('static', filename='category-preview.js', v=app_version) }}" defer></script>
+  {% endif %}
 </head>
 <body>
-<nav class="bg-slate-900 border-b border-slate-700 px-4 py-4">
-    <div class="max-w-7xl mx-auto flex flex-wrap gap-4 justify-between items-center">
-        <a href="{{ url_for('main.home') }}" class="text-2xl font-bold text-cyan-400">
-            TriageFlow AI
-        </a>
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-            <a href="{{ url_for('main.bulk_upload') }}"
-               class="bg-violet-600 hover:bg-violet-700 px-4 py-2 rounded-lg font-semibold">
-                Bulk Analyze
-            </a>
-            <a href="{{ url_for('main.home') }}#new-ticket"
-               class="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-lg font-semibold">
-                + New Ticket
-            </a>
-            <a href="{{ url_for('main.dashboard') }}"
-               class="bg-cyan-500 hover:bg-cyan-600 px-4 py-2 rounded-lg font-semibold">
-                Dashboard
-            </a>
-        </div>
-    </div>
-</nav>
-<main class="max-w-7xl mx-auto p-6">
-    {% block content %}{% endblock %}
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="shell nav-inner">
+    <a class="brand" href="{{ url_for('main.home') }}"><span class="mark" aria-hidden="true">↳</span> TriageFlow <em>AI</em></a>
+    {% if demo_mode or session.get('owner') %}
+    <nav aria-label="Workspace">
+      <a {% if request.endpoint == 'main.home' %}aria-current="page"{% endif %} href="{{ url_for('main.home') }}">Intake</a>
+      <a {% if request.endpoint == 'main.dashboard' %}aria-current="page"{% endif %} href="{{ url_for('main.dashboard') }}">Queue</a>
+      {% if not demo_mode %}
+      <a href="{{ url_for('main.bulk_upload') }}">Bulk import</a>
+      <form method="post" action="{{ url_for('main.logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="quiet" type="submit">Sign out</button></form>
+      {% endif %}
+    </nav>
+    {% endif %}
+    <span class="mode"><span aria-hidden="true"></span>{{ "Public demo" if demo_mode else "Private workspace" }}</span>
+  </div>
+</header>
+<main id="main" class="shell content">
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+  <p class="notice {{ category }}" role="status">{{ message }}</p>
+  {% endfor %}
+  {% block content %}{% endblock %}
 </main>
+<footer class="shell footer"><span>TriageFlow AI · {{ app_version }}</span><span>Local models. Humans make the call. <a href="https://github.com/gagan76565/triageflow-ai">Source</a></span></footer>
 </body>
 </html>
