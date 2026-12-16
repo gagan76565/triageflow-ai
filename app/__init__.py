@@ -26,6 +26,9 @@ def create_app(config=None):
         SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("TRIAGEFLOW_HTTPS_ONLY") == "1"),
     )
     app.config.update(config or {})
+    database = app.config["SQLALCHEMY_DATABASE_URI"]
+    if database.startswith(("postgres://", "postgresql://")):
+        app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://" + database.split("://", 1)[1]
     mode = app.config["TRIAGEFLOW_MODE"]
     if mode not in {"demo", "workspace"}:
         raise RuntimeError("TRIAGEFLOW_MODE must be demo or workspace.")
