@@ -6,6 +6,9 @@
   <meta name="color-scheme" content="dark">
   <title>{% block title %}TriageFlow AI{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css', v=app_version) }}">
+  {% if demo_mode and request.endpoint in ('main.analyze', 'main.ticket_detail') %}
+  <script src="{{ url_for('static', filename='category-preview.js', v=app_version) }}" defer></script>
+  {% endif %}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>

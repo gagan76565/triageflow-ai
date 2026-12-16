@@ -1,8 +1,9 @@
 {% extends "layout.html" %}
 {% from "_evidence.html" import evidence, related %}
+{% from "_category_preview.html" import category_preview %}
 {% block title %}Routing recommendation · TriageFlow AI{% endblock %}
 {% block content %}
 <div class="pagehead"><p class="eyebrow">Public analysis · nothing saved</p><h1>Routing recommendation</h1><p class="muted">Verify the signals before acting. No ticket was filed, assigned, or sent.</p></div>
-<div class="grid split">{{ evidence(result) }}{{ related(matches) }}</div>
+<div class="grid split">{{ evidence(result) }}<div class="stack">{{ category_preview(result.category, categories, "analysis") }}{{ related(matches) }}</div></div>
 <div class="actions"><a class="button primary" href="{{ url_for('main.home') }}">Try another scenario</a><a class="button secondary" href="{{ url_for('main.dashboard') }}">Explore the sample queue</a></div>
 {% endblock %}

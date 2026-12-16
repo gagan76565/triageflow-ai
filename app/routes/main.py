@@ -403,7 +403,7 @@ def ticket_detail(ticket_id):
     initial = TicketEvent.query.filter_by(ticket_id=ticket.id, kind="ingest").order_by(TicketEvent.id).first()
     return render_template("ticket_detail.html", ticket=ticket, events=events, sla=sla(ticket), matches=similar(ticket.email, ticket.id),
                            prediction=initial.details if initial else recommend(ticket.email), original_prediction=bool(initial),
-                           categories=tuple(TEAM_MAPPING), statuses=STATUSES, urgencies=URGENCIES, teams=TEAMS)
+                           categories=TEAM_MAPPING, statuses=STATUSES, urgencies=URGENCIES, teams=TEAMS)
 
 
 def apply_review(ticket, requested, note):
@@ -457,7 +457,8 @@ def analyze():
         flash("Enter a message of 1 to 20,000 characters.", "error")
         return redirect(url_for("main.home"))
     if current_app.config["TRIAGEFLOW_MODE"] == "demo":
-        return render_template("result.html", result=recommend(email_text), matches=similar(email_text))
+        return render_template("result.html", result=recommend(email_text), matches=similar(email_text),
+                               categories=TEAM_MAPPING)
     ticket = analyze_and_save_ticket(email_text)
     db.session.commit()
     return redirect(url_for("main.ticket_detail", ticket_id=ticket.id), code=303)

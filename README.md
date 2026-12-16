@@ -66,7 +66,7 @@ For Google Forms, copy [the Apps Script](integrations/google_apps_script.gs) int
 
 ### Release guard
 
-**Do not merge into an auto-deploy branch until the desired hosting mode is agreed.** On a host with an existing real workspace, stage a backup and set the workspace variables before switching. Leaving the defaults launches the isolated synthetic demo: legacy data is not deleted, but it won't be displayed or ingested. The workspace adds a `ticket_event` table alongside existing tickets; old tickets don't gain fabricated history.
+**The public demo is the default for this portfolio release.** Visitors can try a new category on a recommendation or sample ticket and see its suggested team. These previews run in the browser only and never write to either database. An authenticated workspace owner can save category changes to the audit trail. On a host with an existing real workspace, stage a backup and set the workspace variables before switching. Leaving the defaults launches the isolated synthetic demo: legacy data is not deleted, but it won't be displayed or ingested. The workspace adds a `ticket_event` table alongside existing tickets; old tickets don't gain fabricated history.
 
 For a standalone free Render preview: deploy this branch with `pip install -r requirements.txt`, start `gunicorn run:app --workers 1 --threads 4 --timeout 120`, use `/healthz`, and leave workspace secrets unset.
 

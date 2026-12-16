@@ -4,7 +4,7 @@
 <header class="pagehead"><p class="eyebrow">{{ 'Synthetic example queue' if demo_mode else 'Operations workspace' }}</p><h1>Support queue</h1><p class="muted">Prioritize open work by urgency and age. Resolution targets use elapsed time, not business hours.</p></header>
 <div class="metric-grid">
   {% for key, label in [('active','Active'),('review','Review queue'),('overdue','Overdue'),('resolved','Resolved')] %}
-  <a class="metric" href="{{ url_for('main.dashboard', queue=key if key in ('review', 'overdue') else '', status='Resolved' if key=='resolved' else '', active='1' if key=='active' else '') }}">
+  <a class="metric metric-{{ key }}" href="{{ url_for('main.dashboard', queue=key if key in ('review', 'overdue') else '', status='Resolved' if key=='resolved' else '', active='1' if key=='active' else '') }}">
     <span>{{ label }}</span><b>{{ metrics[key] }}</b><small>{{ 'Critical or uncertain' if key=='review' else 'View tickets ↗' }}</small>
   </a>
   {% endfor %}
@@ -26,7 +26,7 @@
     <table><thead><tr><th scope="col">Ticket</th><th scope="col">Assigned team</th><th scope="col">Urgency</th><th scope="col">Status</th><th scope="col">Resolution target</th></tr></thead>
       <tbody>{% for ticket, timing in rows %}<tr>
         <td><a href="{{ url_for('main.ticket_detail', ticket_id=ticket.id) }}"><b>#{{ ticket.id }} · {{ ticket.category }}</b><span>{{ ticket.email|truncate(88, true) }}</span></a></td>
-        <td>{{ ticket.assigned_team }}</td><td><span class="pill {{ ticket.urgency|lower }}">{{ ticket.urgency }}</span></td><td>{{ ticket.status or 'Open' }}</td>
+        <td>{{ ticket.assigned_team }}</td><td><span class="pill {{ ticket.urgency|lower }}">{{ ticket.urgency }}</span></td><td><span class="pill status-{{ (ticket.status or 'Open')|lower|replace(' ', '-') }}">{{ ticket.status or 'Open' }}</span></td>
         <td><span class="pill {{ timing.state|lower|replace(' ', '-') }}">{{ timing.state }}</span>{% if timing.due %}<small>{{ timing.due.strftime('%d %b · %H:%M UTC') }}</small>{% endif %}</td>
       </tr>{% endfor %}</tbody></table>
   </div>

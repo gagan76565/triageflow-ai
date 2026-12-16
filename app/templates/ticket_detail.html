@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
 {% from "_evidence.html" import evidence, related %}
+{% from "_category_preview.html" import category_preview %}
 {% block title %}Ticket #{{ ticket.id }} · TriageFlow AI{% endblock %}
 {% block content %}
 <header class="pagehead"><a class="back" href="{{ url_for('main.dashboard') }}">← Support queue</a><p class="eyebrow">Ticket #{{ ticket.id }} · {{ ticket.status or 'Open' }}</p>
@@ -17,6 +18,7 @@
   {% if not demo_mode %}
   <section class="card">
     <p class="eyebrow">Human decision</p><h2>Review and route</h2>
+    <p class="muted">Change the category or assigned team, then save to record the decision. The original model recommendation stays in the evidence panel.</p>
     <form class="stack" method="post" action="{{ url_for('main.review_ticket', ticket_id=ticket.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       {% for field, label, options in [('category','Category',categories), ('assigned_team','Team',teams), ('urgency','Urgency',urgencies), ('status','Status',statuses)] %}
@@ -28,7 +30,7 @@
       <button class="button primary" type="submit">Save review</button>
     </form>
   </section>
-  {% else %}<section class="card"><p class="eyebrow">Demo mode</p><h2>Review is read-only here</h2><p class="muted">Private workspace owners can correct category, team, urgency or status and record why.</p></section>{% endif %}
+  {% else %}{{ category_preview(ticket.category, categories, "ticket") }}{% endif %}
   <section class="card"><p class="eyebrow">Decision trail</p><h2>Activity</h2><ol class="timeline">
     {% for event in events %}<li><b>{{ "Recommendation recorded" if event.kind == "ingest" else "Human review saved" }}</b><small>{{ event.actor }} · {{ event.created_at.strftime('%d %b, %H:%M UTC') }}</small>
       {% if event.kind == 'review' %}{% for field, change in event.details.changes.items() %}<span>{{ field|replace('_',' ')|title }}: {{ change['from'] or 'Unset' }} → {{ change['to'] }}</span>{% endfor %}

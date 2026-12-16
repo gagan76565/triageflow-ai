@@ -6,7 +6,7 @@ from flask import Flask, jsonify, request, session
 from flask_sqlalchemy import SQLAlchemy
 
 db = SQLAlchemy()
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 
 def create_app(config=None):

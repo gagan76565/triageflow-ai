@@ -54,7 +54,7 @@ class Demo(unittest.TestCase):
     def test_demo_filters_and_ticket_pages(self):
         self.assertEqual(self.client.get("/dashboard?queue=overdue").status_code, 200)
         self.assertIn("Overdue", self.client.get("/dashboard?queue=overdue").text)
-        self.assertIn("Review is read-only", self.client.get("/tickets/1").text)
+        self.assertIn("Change category", self.client.get("/tickets/1").text)
         self.assertEqual(self.client.get("/tickets/999").status_code, 404)
 
     def test_demo_rejects_csrf_and_oversized_input(self):
@@ -107,7 +107,7 @@ class Workspace(unittest.TestCase):
         self.login()
         ticket_id = self.create()
         url = f"/tickets/{ticket_id}/review"
-        data = {"category": "Bug Report", "urgency": "High", "assigned_team": "Engineering Team",
+        data = {"category": "Billing", "urgency": "High", "assigned_team": "Finance Team",
                 "status": "Resolved", "note": "Verified with incident owner."}
         self.assertEqual(self.client.post(url, data=data).status_code, 400)
         data["_csrf"] = csrf(self.client)
@@ -116,7 +116,10 @@ class Workspace(unittest.TestCase):
             ticket = db.session.get(Ticket, ticket_id)
             events = TicketEvent.query.filter_by(ticket_id=ticket_id).order_by(TicketEvent.id).all()
             self.assertEqual((ticket.urgency, ticket.status), ("High", "Resolved"))
+            self.assertEqual((ticket.category, ticket.assigned_team), ("Billing", "Finance Team"))
+            self.assertEqual(events[0].details["category"], "Bug Report")
             self.assertEqual(events[0].details["urgency"], "Critical")
+            self.assertEqual(events[1].details["changes"]["category"], {"from": "Bug Report", "to": "Billing"})
             self.assertEqual(events[1].details["changes"]["status"], {"from": "Open", "to": "Resolved"})
         self.assertIn("Verified with incident owner.", self.client.get(f"/tickets/{ticket_id}").text)
 
