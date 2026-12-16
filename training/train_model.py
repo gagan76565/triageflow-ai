@@ -1,46 +1,19 @@
-import pandas as pd
+"""Reproduce the runtime training pipeline, with an optional local export."""
+import argparse
+import sys
+from pathlib import Path
+
 import joblib
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.ai.classifier import get_model  # noqa: E402
 
-# Load dataset
-df = pd.read_csv("dataset.csv")
-
-X = df["text"]
-y = df["category"]
-
-# Improved pipeline
-pipeline = Pipeline([
-
-    (
-        "tfidf",
-
-        TfidfVectorizer(
-            stop_words="english",
-            ngram_range=(1, 2),
-            max_features=5000
-        )
-    ),
-
-    (
-        "classifier",
-
-        LogisticRegression(
-            max_iter=2000,
-            C=2.0
-        )
-    )
-])
-
-# Train model
-pipeline.fit(X, y)
-
-# Save model
-joblib.dump(
-    pipeline,
-    "saved_models/ticket_classifier.pkl"
-)
-
-print("Improved model trained successfully!")
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engine", choices=["word", "hybrid"], default="hybrid")
+    parser.add_argument("--output", type=Path, help="Optional output path; runtime does not load pickle files.")
+    args = parser.parse_args()
+    model = get_model(args.engine)
+    if args.output:
+        joblib.dump(model, args.output)
+    print("Trained categories:", ", ".join(model.classes_))

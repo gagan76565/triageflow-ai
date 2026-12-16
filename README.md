@@ -1,139 +1,73 @@
-# TriageFlow AI — Support Ticket Classification & Routing
+# TriageFlow AI
 
-A Flask web app that helps organize incoming support messages. It classifies a ticket, estimates urgency, suggests a team, checks for similar existing tickets, and stores results for dashboard review.
+**A support inbox that explains its recommendations.** Turn a message into a suggested category, impact level and team; surface related reports; and give a human the final say. Flask, scikit-learn, SQLAlchemy and a local stylesheet. No LLM subscription or third-party API needed to run it.
 
-**Live app:** https://triageflow-ai.onrender.com  
-**Repository:** https://github.com/gagan76565/triageflow-ai
+**Current hosted app (prior release):** https://triageflow-ai.onrender.com. This branch is a proposed upgrade, not a production deployment.
 
-## Features
+## Two-minute demo
 
-- Predicts a support-ticket category with a saved scikit-learn model.
-- Reports the model's top class score as a confidence percentage.
-- Estimates urgency using transparent keyword rules (Critical, High, Medium, Low).
-- Maps categories to suggested teams such as Engineering, Finance, Support, Product, and Customer Success.
-- Finds similar existing ticket text using TF-IDF and cosine similarity.
-- Persists tickets in SQLite through Flask-SQLAlchemy.
-- Dashboard filters for search, urgency, and ticket status, along with category and urgency counts.
-- Ticket-detail view and a POST action to mark a ticket as resolved.
-- Displays a manual-review warning when classifier confidence is below 50%.
+1. Select **Production outage**. The impact rule highlights “dashboard is down,” and the result includes related fictional reports. Open the category alternatives.
+2. Try **Ambiguous message**. TriageFlow still suggests a category, but explicitly asks for human review instead of presenting the score as certainty.
+3. Open **Queue**, pick **Overdue**, and inspect a fictional ticket. In the private workspace a reviewer can correct routing, change status, and add a decision note next to the original recommendation.
 
-## Tech stack
+## Screenshots
 
-- Python and Flask
-- scikit-learn and joblib for the saved text-classification model
-- TF-IDF and cosine similarity for similar-ticket lookup
-- Flask-SQLAlchemy and SQLite for storage
-- Jinja templates, HTML, CSS, and JavaScript
-- Gunicorn for the Render deployment
+Captured from this branch using fictional tickets only.
 
-## How the workflow works
+| Intake | Routing evidence | Support queue | Private review |
+| --- | --- | --- | --- |
+| ![Intake dashboard](docs/screenshots/intake.webp) | ![Evidence and related reports](docs/screenshots/evidence.webp) | ![Queue and deadline filters](docs/screenshots/queue.webp) | ![Recorded human resolution](docs/screenshots/decision.webp) |
 
-1. Enter a support email/message in the web interface.
-2. The saved classifier predicts a category and confidence score.
-3. Keyword rules estimate urgency and a mapping suggests a team.
-4. Existing ticket text is compared with TF-IDF vectors; matches above the configured similarity threshold are surfaced.
-5. The ticket is saved and can be reviewed, filtered, and marked as resolved in the dashboard.
+## What changed
+
+- **Decision support:** A reproducible local word + character TF-IDF classifier with logistic regression. The UI separates the top category score, positive word signals, score margin, an impact rule, and the team suggestion. Scores aren't calibrated. Suggestions do not contact customers, merge tickets, or dispatch alerts.
+- **Practical queue:** Search, urgency/team/status filters, a review queue, oldest-first ordering within urgency, pagination, and elapsed resolution targets of 1/4/24/72 hours for Critical/High/Medium/Low. Related reports are lexical matches over the newest 150 tickets, not confirmed duplicates.
+- **Human review and audit:** Category, urgency, team, and status can be corrected. The original AI recommendation and subsequent changes are recorded separately. The workspace owner can confirm with a note, start work, resolve or reopen. The stored review is not automatically used as model training.
+- **Two isolated modes:** The default public demo uses an in-memory database with six fictional tickets. It never opens the configured workspace database and never saves visitor input. Real CRUD, CSV import and export are private. Workspace mode requires sign-in with a passphrase hash, stable secret, and CSRF protection. The Sheets endpoint remains a separate authenticated, idempotent intake path.
+- **Frontend:** Responsive inbox, readable evidence, urgency labels, and CSS-only micro-animations that respect reduced motion. No CDN, runtime frontend install or JavaScript required for the core workflow.
+
+## Results and limits
+
+Run from the repository root:
+
+```bash
+python benchmarks/evaluate.py
+```
+
+| Model | Accuracy | Macro F1 | Cases that clear the category review gate |
+| --- | ---: | ---: | ---: |
+| Word-only baseline, recreated from the previous training recipe | 19/36 (52.8%) | 0.560 | 1/36 |
+| Word + character model | 23/36 (63.9%) | 0.654 | 3/36 |
+
+The 36 hand-labeled synthetic examples cover six categories, are separate from the training CSV, and are checked for exact training duplicates. This is **not** an independently labeled benchmark, calibrated accuracy, or an estimate of performance on a real support queue. The category gate sends **33/36** synthetic examples for review, and critical impact is a separate review trigger. Several cases still confuse how-to, feature request, and account access. Use this release to demonstrate evidence and exception handling, not unattended routing. Next validation step: label consented, de-identified tickets with two reviewers; report class-wise precision/recall and coverage versus review thresholds before considering automation.
 
 ## Run locally
 
-Requirements: Python 3.10 or newer is recommended.
+Use Python 3.12 and a virtual environment. Install with `python -m pip install -r requirements.txt`, run `python run.py`, and open http://127.0.0.1:5000. The default demo needs no secrets or paid services. Tests: `python -m unittest discover -s tests -v`.
 
-```bash
-git clone https://github.com/gagan76565/triageflow-ai.git
-cd triageflow-ai
-python -m venv .venv
-```
+### Private workspace
 
-Activate the virtual environment:
+Set these environment variables before starting (see [.env.example](.env.example) for names; load the variables with your shell or host settings):
 
-**Windows PowerShell**
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
+- `TRIAGEFLOW_MODE=workspace`
+- `SECRET_KEY`: generate a stable random value of at least 32 characters with `python -c "import secrets; print(secrets.token_hex(32))"`.
+- `TRIAGEFLOW_OWNER_HASH`: generate a passphrase hash with `python -c "from getpass import getpass; from werkzeug.security import generate_password_hash; print(generate_password_hash(getpass('Owner passphrase: ')))"`. Store the hash, not the passphrase.
+- `DATABASE_URL`: use durable PostgreSQL if deploying a real workspace. SQLite is suitable for local testing, not durable hosting on ephemeral storage.
+- `TRIAGEFLOW_HTTPS_ONLY=1`: set behind HTTPS (automatic on Render). Do not enable it for local plain HTTP.
+- `TRIAGEFLOW_WEBHOOK_TOKEN`: set a separate random token only if Sheets intake is needed.
 
-**macOS / Linux**
-```bash
-source .venv/bin/activate
-```
+The sign-in uses one owner account, not multi-user roles, and protects real tickets from anonymous visitors. Before using sensitive support data, arrange retention, backups, monitoring, and an appropriate access policy for your team. This is not an enterprise helpdesk.
 
-Install dependencies and start the app:
+### CSV and Google Sheets
 
-```bash
-python -m pip install -r requirements.txt
-python run.py
-```
+Sign in and open **Bulk import** for UTF-8 CSV analysis (500 rows or 2 MB). A bounded export is available; spreadsheet formula prefixes in ticket text are written as literal content. CSV exact-duplicate skipping is optional.
 
-Open http://127.0.0.1:5000.
+For Google Forms, copy [the Apps Script](integrations/google_apps_script.gs) into the response spreadsheet, then set `TRIAGEFLOW_API_URL`, `TRIAGEFLOW_WEBHOOK_TOKEN`, and optionally `TICKET_TEXT_COLUMN` in Script Properties. Set an installable **On form submit** spreadsheet trigger. The webhook path is `/api/integrations/google-sheets/tickets`; it expects the `X-Webhook-Token` header and JSON with string fields `source_id`, `email`, and optional `source_name`. Valid retries return the original ticket ID. No Google account or real sheet was changed by this upgrade.
 
-## Deployment
+### Release guard
 
-The repository includes a `Procfile` configured for Gunicorn. The deployed app runs on Render:
+**Do not merge into an auto-deploy branch until the desired hosting mode is agreed.** On a host with an existing real workspace, stage a backup and set the workspace variables before switching. Leaving the defaults launches the isolated synthetic demo: legacy data is not deleted, but it won't be displayed or ingested. The workspace adds a `ticket_event` table alongside existing tickets; old tickets don't gain fabricated history.
 
-https://triageflow-ai.onrender.com
+For a standalone free Render preview: deploy this branch with `pip install -r requirements.txt`, start `gunicorn run:app --workers 1 --threads 4 --timeout 120`, use `/healthz`, and leave workspace secrets unset.
 
-## Notes and limitations
-
-- The urgency estimate is keyword-based, not a trained urgency classifier.
-- A confidence score is the model's score for its chosen category; it should not be interpreted as a calibrated probability of correctness.
-- Similar-ticket lookup compares text similarity, not semantic equivalence.
-- The application has no user authentication in the current implementation. Do not expose sensitive support messages without adding appropriate access controls and privacy safeguards.
-- Tickets are stored in SQLite; confirm the deployment's storage configuration before relying on persistence across instance replacement or restart.
-
-## Author
-
-**Gagan** — https://github.com/gagan76565
-
-## Bulk ticket analysis
-
-Use **Bulk Analyze** in the header to upload a UTF-8 CSV file containing up to 500 tickets (maximum 2 MB). The file must include a ticket-text column named `email`, `ticket`, `ticket_text`, `message`, `body`, `description`, `support_email`, `support_ticket`, or `content`. Other columns are ignored in this version.
-
-- Validates file type, size, encoding, headers, and row count.
-- Runs the same category, urgency, and team-routing pipeline used by single-ticket analysis.
-- Optionally skips exact duplicate ticket text already in the database or repeated within the uploaded file.
-- Shows analyzed, skipped, and failed rows in a batch report.
-- Exports successfully analyzed tickets as CSV.
-
-Download a sample file from the Bulk Analyze page. Excel files should be exported as CSV UTF-8 before upload.
-
-## Automatic Google Forms / Google Sheets ingestion
-
-The repository includes an authenticated webhook and a Google Apps Script connector at `integrations/google_apps_script.gs`. When an installable spreadsheet **On form submit** trigger runs, the script sends the new response row to TriageFlow AI. A stable spreadsheet/sheet/row identifier prevents retries from creating the same ticket twice.
-
-### Configure Render
-
-Set these environment variables in the Render service:
-
-- `SECRET_KEY`: a long, random value used to sign Flask sessions.
-- `TRIAGEFLOW_WEBHOOK_TOKEN`: a long, random shared secret. Do not commit this value to GitHub.
-- `DATABASE_URL` (recommended for durable deployment): a PostgreSQL connection URL. If unset, the app uses SQLite.
-
-The webhook endpoint is:
-
-```text
-POST https://triageflow-ai.onrender.com/api/integrations/google-sheets/tickets
-Header: X-Webhook-Token: <your shared secret>
-Content-Type: application/json
-
-{
-  "source_id": "spreadsheet-id:sheet-id:row-number",
-  "source_name": "Form Responses 1",
-  "email": "The support request text"
-}
-```
-
-### Configure Google Apps Script
-
-1. Open the spreadsheet linked to the Google Form.
-2. Select **Extensions → Apps Script** and paste the contents of `integrations/google_apps_script.gs`.
-3. Open **Project Settings → Script Properties** and set:
-   - `TRIAGEFLOW_API_URL` = `https://triageflow-ai.onrender.com/api/integrations/google-sheets/tickets`
-   - `TRIAGEFLOW_WEBHOOK_TOKEN` = the exact same secret set on Render
-   - `TICKET_TEXT_COLUMN` = optional, the exact response-sheet header containing the support message
-4. In Apps Script, add an installable trigger for `onFormSubmit`, event source **From spreadsheet**, event type **On form submit**.
-5. Submit a test Google Form response and verify the resulting ticket appears in the TriageFlow AI dashboard.
-
-The first trigger setup requires authorization from the Google account owner. The webhook rejects requests without the configured secret and safely returns the existing ticket for a repeated source row.
-
-## Deployment and data durability
-
-The app calls `db.create_all()` at startup, which creates the new ingestion-events table without modifying existing ticket columns. For production use, configure a persistent PostgreSQL database through `DATABASE_URL`; SQLite on an ephemeral host may lose data when the instance is replaced. Do not connect sensitive customer data until authentication, access controls, retention, and privacy requirements are addressed.
+**Author:** [Gagan](https://github.com/gagan76565).

@@ -1,54 +1,82 @@
 import csv
 import hmac
 import io
+from datetime import timedelta
+from itertools import islice
 
-from flask import Blueprint, current_app, flash, jsonify, make_response, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, make_response, redirect, render_template, request, session, url_for
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
+from werkzeug.security import check_password_hash
 
 from app import db
-from app.ai.assigner import assign_team
-from app.ai.classifier import predict_category
+from app.ai.assigner import TEAM_MAPPING
 from app.ai.similarity import find_similar_tickets
-from app.ai.urgency import detect_urgency
-from app.models.ticket import IngestionEvent, Ticket
+from app.demo import SAMPLES
+from app.models.ticket import IngestionEvent, Ticket, TicketEvent
+from app.security import login_slot
+from app.workflow import REVIEW_MARGIN, REVIEW_SCORE, SLA_HOURS, STATUSES, TEAMS, URGENCIES, now_utc, recommend, sla
 
 main = Blueprint("main", __name__)
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_BATCH_ROWS = 500
+MAX_TICKET_CHARS = 20000
 EMAIL_COLUMN_NAMES = {
     "email", "ticket", "ticket_text", "message", "body", "description",
     "support_email", "support_ticket", "content",
 }
 
 
-def analyze_and_save_ticket(email_text, include_similarity=True):
-    """Run the existing triage pipeline and persist one ticket."""
-    prediction = predict_category(email_text)
-    category = prediction["category"]
-    confidence = float(prediction["confidence"])
-    urgency = detect_urgency(email_text)
-    assigned_team = assign_team(category)
+def similar(email_text, exclude=None):
+    corpus = Ticket.query
+    if exclude is not None:
+        corpus = corpus.filter(Ticket.id != exclude)
+    candidates = corpus.order_by(Ticket.created_at.desc(), Ticket.id.desc()).limit(150).all()
+    matches = find_similar_tickets(email_text, [ticket.email for ticket in candidates])
+    return [{"id": candidates[m["index"]].id,
+             "preview": candidates[m["index"]].email[:110],
+             "similarity": m["similarity"]} for m in matches]
 
-    similar_tickets = []
-    if include_similarity:
-        existing_ticket_texts = [ticket.email for ticket in Ticket.query.all()]
-        similar_tickets = find_similar_tickets(email_text, existing_ticket_texts)
 
-    ticket = Ticket(
-        email=email_text,
-        category=category,
-        confidence=confidence,
-        urgency=urgency,
-        assigned_team=assigned_team,
-    )
+def analyze_and_save_ticket(email_text, source="Manual"):
+    result = recommend(email_text)
+    ticket = Ticket(email=email_text, category=result["category"], confidence=result["confidence"],
+                    urgency=result["urgency"], assigned_team=result["team"], status="Open", created_at=now_utc())
     db.session.add(ticket)
-    return ticket, similar_tickets
+    db.session.add(TicketEvent(ticket=ticket, kind="ingest", actor=source, created_at=now_utc(), details=result))
+    return ticket
 
 
 @main.route("/")
 def home():
-    return render_template("index.html")
+    return render_template("index.html", samples=SAMPLES)
+
+
+@main.route("/login", methods=["GET", "POST"])
+def login():
+    if current_app.config["TRIAGEFLOW_MODE"] == "demo":
+        return redirect(url_for("main.home"))
+    if session.get("owner"):
+        return redirect(url_for("main.dashboard"))
+    if request.method == "POST":
+        if not login_slot(current_app, request.remote_addr or "unknown"):
+            abort(429, description="Too many sign-in attempts. Try again in ten minutes.")
+        password = request.form.get("password", "")
+        if 0 < len(password) <= 1024 and check_password_hash(current_app.config["TRIAGEFLOW_OWNER_HASH"], password):
+            session.clear()
+            session["owner"] = True
+            session.permanent = True
+            return redirect(url_for("main.dashboard"), code=303)
+        flash("Passphrase not recognized.", "error")
+        return render_template("login.html"), 401
+    return render_template("login.html")
+
+
+@main.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("main.login"), code=303)
 
 
 @main.route("/bulk")
@@ -112,7 +140,7 @@ def bulk_analyze():
         )
         return redirect(url_for("main.bulk_upload"))
 
-    rows = list(reader)
+    rows = list(islice(reader, MAX_BATCH_ROWS + 1))
     if len(rows) > MAX_BATCH_ROWS:
         flash(f"A batch can contain at most {MAX_BATCH_ROWS} rows. Split this file and upload it again.", "error")
         return redirect(url_for("main.bulk_upload"))
@@ -126,7 +154,7 @@ def bulk_analyze():
 
     for row_number, row in enumerate(rows, start=2):
         email_text = str(row.get(email_header) or "").strip()
-        if not email_text:
+        if not email_text or len(email_text) > MAX_TICKET_CHARS:
             report_rows.append({
                 "row_number": row_number,
                 "email": "",
@@ -134,7 +162,7 @@ def bulk_analyze():
                 "confidence": None,
                 "urgency": "—",
                 "assigned_team": "—",
-                "status": "Skipped: empty ticket",
+                "status": "Skipped: ticket text too long" if email_text else "Skipped: empty ticket",
                 "ticket_id": None,
             })
             skipped_count += 1
@@ -173,7 +201,7 @@ def bulk_analyze():
                 continue
 
         try:
-            ticket, _similar_tickets = analyze_and_save_ticket(email_text, include_similarity=False)
+            ticket = analyze_and_save_ticket(email_text, source="CSV import")
             imported_tickets.append(ticket)
             report_rows.append({
                 "row_number": row_number,
@@ -220,6 +248,11 @@ def bulk_analyze():
     )
 
 
+def csv_value(text):
+    # If a spreadsheet application's trim removes spaces, the formula must still remain inert.
+    return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")) else text
+
+
 @main.route("/bulk-report.csv", methods=["POST"])
 def download_bulk_report():
     raw_ids = request.form.getlist("ticket_ids")
@@ -232,13 +265,13 @@ def download_bulk_report():
         except (TypeError, ValueError):
             continue
 
-    tickets = Ticket.query.filter(Ticket.id.in_(set(ids))).order_by(Ticket.id.asc()).all() if ids else []
+    tickets = Ticket.query.filter(Ticket.id.in_(set(ids[:MAX_BATCH_ROWS]))).order_by(Ticket.id.asc()).all() if ids else []
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["ticket_id", "email", "category", "confidence_percent", "urgency", "assigned_team", "status", "created_at"])
     for ticket in tickets:
         writer.writerow([
-            ticket.id, ticket.email, ticket.category, ticket.confidence,
+            ticket.id, csv_value(ticket.email), ticket.category, ticket.confidence,
             ticket.urgency, ticket.assigned_team, ticket.status,
             ticket.created_at.isoformat() if ticket.created_at else "",
         ])
@@ -258,10 +291,13 @@ def ingest_google_sheets_ticket():
         return jsonify({"error": "Google Sheets ingestion is not configured."}), 503
 
     supplied_token = request.headers.get("X-Webhook-Token", "")
-    if not hmac.compare_digest(supplied_token, configured_token):
+    if not hmac.compare_digest(supplied_token.encode(), configured_token.encode()):
         return jsonify({"error": "Unauthorized."}), 401
 
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or any(key in payload and not isinstance(payload[key], str)
+                                             for key in ("source_id", "source_name", "email")):
+        return jsonify({"error": "Expected a JSON object with string fields."}), 400
     source_id = str(payload.get("source_id", "")).strip()
     email_text = str(payload.get("email", "")).strip()
     source_name = str(payload.get("source_name", "google_sheets")).strip()[:120]
@@ -270,7 +306,7 @@ def ingest_google_sheets_ticket():
         return jsonify({"error": "source_id and email are required."}), 400
     if len(source_id) > 255:
         return jsonify({"error": "source_id must be 255 characters or fewer."}), 400
-    if len(email_text) > 20000:
+    if len(email_text) > MAX_TICKET_CHARS:
         return jsonify({"error": "Ticket text exceeds the 20,000-character limit."}), 413
 
     existing_event = IngestionEvent.query.filter_by(source_id=source_id).first()
@@ -282,7 +318,7 @@ def ingest_google_sheets_ticket():
         }), 200
 
     try:
-        ticket, _ = analyze_and_save_ticket(email_text, include_similarity=False)
+        ticket = analyze_and_save_ticket(email_text, source="Google Sheets")
         db.session.flush()
         event = IngestionEvent(
             source_id=source_id,
@@ -315,96 +351,113 @@ def ingest_google_sheets_ticket():
         return jsonify({"error": "Ticket analysis failed. The sender may retry safely."}), 500
 
 
-@main.route("/dashboard")
+@main.get("/dashboard")
 def dashboard():
-    search = request.args.get("search", "").strip()
-    urgency_filter = request.args.get("urgency", "").strip()
-    status_filter = request.args.get("status", "").strip()
-
+    now = now_utc()
+    search = request.args.get("search", "").strip()[:120]
+    filters = {
+        "urgency": request.args.get("urgency", ""),
+        "status": request.args.get("status", ""),
+        "team": request.args.get("team", ""),
+        "queue": request.args.get("queue", ""),
+        "active": request.args.get("active", ""),
+        "search": search,
+    }
+    # New tickets retain the score margin in the event; legacy tickets still use urgency and score.
+    reviewed = select(TicketEvent.id).where(TicketEvent.ticket_id == Ticket.id, TicketEvent.kind == "review").exists()
+    active = or_(Ticket.status != "Resolved", Ticket.status.is_(None))
+    close_call = select(TicketEvent.id).where(
+        TicketEvent.ticket_id == Ticket.id, TicketEvent.kind == "ingest",
+        TicketEvent.details["margin"].as_float() < REVIEW_MARGIN,
+    ).exists()
+    pending_review = and_(active, ~reviewed, or_(Ticket.confidence < REVIEW_SCORE, Ticket.urgency == "Critical", close_call))
+    overdue = and_(active, or_(*[and_(Ticket.urgency == level, Ticket.created_at <= now - timedelta(hours=hours))
+                                for level, hours in SLA_HOURS.items()]))
     query = Ticket.query
     if search:
-        query = query.filter(Ticket.email.ilike(f"%{search}%"))
-    if urgency_filter in {"Critical", "High", "Medium", "Low"}:
-        query = query.filter_by(urgency=urgency_filter)
-    if status_filter in {"Open", "Resolved"}:
-        query = query.filter_by(status=status_filter)
-
-    tickets = query.order_by(Ticket.created_at.desc()).all()
-    total_tickets = Ticket.query.count()
-    critical_tickets = Ticket.query.filter_by(urgency="Critical").count()
-    resolved_tickets = Ticket.query.filter_by(status="Resolved").count()
-
-    categories = [
-        "Billing", "Bug Report", "Feature Request",
-        "Account Access", "How-To Question", "General Inquiry",
-    ]
-    urgency_levels = ["Critical", "High", "Medium", "Low"]
-    category_counts = [
-        Ticket.query.filter_by(category=category).count()
-        for category in categories
-    ]
-    urgency_counts = [
-        Ticket.query.filter_by(urgency=level).count()
-        for level in urgency_levels
-    ]
-
-    return render_template(
-        "dashboard.html",
-        tickets=tickets,
-        total_tickets=total_tickets,
-        critical_tickets=critical_tickets,
-        resolved_tickets=resolved_tickets,
-        categories=categories,
-        category_counts=category_counts,
-        urgency_levels=urgency_levels,
-        urgency_counts=urgency_counts,
-        search=search,
-        urgency_filter=urgency_filter,
-        status_filter=status_filter,
-    )
+        query = query.filter(Ticket.email.icontains(search, autoescape=True))
+    for field, valid in (("urgency", URGENCIES), ("status", STATUSES), ("team", TEAMS)):
+        if filters[field] in valid:
+            query = query.filter(getattr(Ticket, "assigned_team" if field == "team" else field) == filters[field])
+    if filters["active"] == "1" and not filters["status"]:
+        query = query.filter(active)
+    if filters["queue"] == "review":
+        query = query.filter(pending_review)
+    if filters["queue"] == "overdue":
+        query = query.filter(overdue)
+    sort = db.case(SLA_HOURS, value=Ticket.urgency, else_=72)
+    page = query.order_by(sort, Ticket.created_at.asc(), Ticket.id.asc()).paginate(
+        page=max(1, request.args.get("page", 1, type=int)), per_page=15, error_out=False)
+    return render_template("dashboard.html", page=page, filters=filters, urgencies=URGENCIES, statuses=STATUSES, teams=TEAMS,
+                           rows=[(ticket, sla(ticket, now)) for ticket in page.items],
+                           metrics={"active": Ticket.query.filter(active).count(),
+                                    "review": Ticket.query.filter(pending_review).count(),
+                                    "overdue": Ticket.query.filter(overdue).count(),
+                                    "resolved": Ticket.query.filter_by(status="Resolved").count()})
 
 
-@main.route("/tickets/<int:ticket_id>")
+@main.get("/tickets/<int:ticket_id>")
 def ticket_detail(ticket_id):
-    ticket = Ticket.query.get_or_404(ticket_id)
-    return render_template("ticket_detail.html", ticket=ticket)
+    ticket = db.get_or_404(Ticket, ticket_id)
+    events = TicketEvent.query.filter_by(ticket_id=ticket.id).order_by(TicketEvent.id.desc()).limit(25).all()
+    initial = TicketEvent.query.filter_by(ticket_id=ticket.id, kind="ingest").order_by(TicketEvent.id).first()
+    return render_template("ticket_detail.html", ticket=ticket, events=events, sla=sla(ticket), matches=similar(ticket.email, ticket.id),
+                           prediction=initial.details if initial else recommend(ticket.email), original_prediction=bool(initial),
+                           categories=tuple(TEAM_MAPPING), statuses=STATUSES, urgencies=URGENCIES, teams=TEAMS)
 
 
-@main.route("/tickets/<int:ticket_id>/resolve", methods=["POST"])
-def resolve_ticket(ticket_id):
-    ticket = Ticket.query.get_or_404(ticket_id)
-    if ticket.status != "Resolved":
-        ticket.status = "Resolved"
-        db.session.commit()
-        flash(f"Ticket #{ticket.id} marked as resolved.", "success")
-    else:
-        flash(f"Ticket #{ticket.id} is already resolved.", "info")
-    return redirect(url_for("main.ticket_detail", ticket_id=ticket.id))
-
-
-@main.route("/analyze", methods=["POST"])
-def analyze():
-    email_text = request.form.get("email", "").strip()
-    if not email_text:
-        flash("Please enter a support email before analyzing.", "error")
-        return redirect(url_for("main.home") + "#new-ticket")
-
-    ticket, similar_tickets = analyze_and_save_ticket(email_text)
+def apply_review(ticket, requested, note):
+    fields = ("category", "assigned_team", "urgency", "status")
+    if any(requested[field] not in allowed for field, allowed in zip(fields, (TEAM_MAPPING, TEAMS, URGENCIES, STATUSES), strict=True)):
+        abort(400, description="Choose valid category, team, urgency and status values.")
+    changes = {key: {"from": getattr(ticket, key), "to": requested[key]}
+               for key in fields if getattr(ticket, key) != requested[key]}
+    if not changes and not note:
+        flash("Make a change or add a note to confirm your review.", "info")
+        return
+    if changes:
+        # The audit event and routing update commit together. Don't overwrite a concurrent update.
+        result = db.session.execute(update(Ticket).where(Ticket.id == ticket.id, *[
+            getattr(Ticket, key) == getattr(ticket, key) for key in fields
+        ]).values(requested).execution_options(synchronize_session=False))
+        if result.rowcount != 1:
+            db.session.rollback()
+            flash("Another update changed this ticket. Review its current state before saving.", "error")
+            return
+    db.session.add(TicketEvent(ticket_id=ticket.id, kind="review", actor="Workspace owner", created_at=now_utc(),
+                               details={"changes": changes, "note": note}))
     db.session.commit()
+    flash("Review recorded.", "success")
 
-    ai_warning = (
-        "Low AI confidence. Manual review is recommended."
-        if ticket.confidence < 50
-        else None
-    )
-    result = {
-        "email": email_text,
-        "category": ticket.category,
-        "confidence": ticket.confidence,
-        "urgency": ticket.urgency,
-        "assigned_team": ticket.assigned_team,
-        "similar_tickets": similar_tickets,
-        "ai_warning": ai_warning,
-        "ticket_id": ticket.id,
-    }
-    return render_template("result.html", result=result)
+
+@main.post("/tickets/<int:ticket_id>/review")
+def review_ticket(ticket_id):
+    ticket = db.get_or_404(Ticket, ticket_id)
+    note = request.form.get("note", "").strip()
+    if len(note) > 500:
+        abort(400, description="Review notes are limited to 500 characters.")
+    apply_review(ticket, {field: request.form.get(field, "") for field in ("category", "assigned_team", "urgency", "status")}, note)
+    return redirect(url_for("main.ticket_detail", ticket_id=ticket_id), code=303)
+
+
+@main.post("/tickets/<int:ticket_id>/resolve")
+def resolve_ticket(ticket_id):
+    ticket = db.get_or_404(Ticket, ticket_id)
+    if ticket.status != "Resolved":
+        apply_review(ticket, {"category": ticket.category, "assigned_team": ticket.assigned_team,
+                              "urgency": ticket.urgency, "status": "Resolved"}, "")
+    return redirect(url_for("main.ticket_detail", ticket_id=ticket_id), code=303)
+
+
+@main.post("/analyze")
+def analyze():
+    sample_id = request.form.get("sample", type=int)
+    email_text = SAMPLES[sample_id][1] if sample_id is not None and 0 <= sample_id < len(SAMPLES) else request.form.get("email", "").strip()
+    if not email_text or len(email_text) > MAX_TICKET_CHARS:
+        flash("Enter a message of 1 to 20,000 characters.", "error")
+        return redirect(url_for("main.home"))
+    if current_app.config["TRIAGEFLOW_MODE"] == "demo":
+        return render_template("result.html", result=recommend(email_text), matches=similar(email_text))
+    ticket = analyze_and_save_ticket(email_text)
+    db.session.commit()
+    return redirect(url_for("main.ticket_detail", ticket_id=ticket.id), code=303)

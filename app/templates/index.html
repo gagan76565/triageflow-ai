@@ -1,41 +1,41 @@
 {% extends "layout.html" %}
-
 {% block content %}
-<div class="py-16" id="new-ticket">
-    <div class="text-center mb-12">
-        <h1 class="text-5xl md:text-6xl font-extrabold mb-6">TriageFlow AI</h1>
-        <p class="text-slate-300 text-xl max-w-3xl mx-auto">
-            AI-powered support email classification, urgency detection, and intelligent ticket routing.
-        </p>
+<section class="hero">
+  <div>
+    <p class="eyebrow"><span class="pulse"></span> Support operations</p>
+    <h1>Every ticket.<br><em>A next step.</em></h1>
+    <p class="lede">See how a message was classified, what raised its urgency, and which past reports might be related. A reviewer stays in control of the route.</p>
+    <a class="button secondary" href="{{ url_for('main.dashboard') }}">Open the queue <span aria-hidden="true">↗</span></a>
+  </div>
+  <div class="signal-card" aria-label="Illustrative workflow">
+    <p class="eyebrow">Example signal path</p>
+    <ol class="steps"><li><i>01</i><div><b>Intake</b><span>Email, CSV or Sheets</span></div></li>
+      <li><i>02</i><div><b>Recommend</b><span>Category, impact and evidence</span></div></li>
+      <li><i>03</i><div><b>Human review</b><span>Confirm, reroute or resolve</span></div></li></ol>
+  </div>
+</section>
+<section class="grid split">
+  <article class="card">
+    <p class="eyebrow">01 / Intake</p><h2>{{ 'Analyze a message' if demo_mode else 'Create a ticket' }}</h2>
+    <p class="muted">{{ "Use synthetic text. The demo does not save your input." if demo_mode else "The recommendation and original message will be saved in your workspace." }}</p>
+    <form class="stack" method="post" action="{{ url_for('main.analyze') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label for="email">Support message</label>
+      <textarea id="email" name="email" rows="6" maxlength="20000" required placeholder="Example: Multiple users can’t sign in after today’s release."></textarea>
+      <button class="button primary" type="submit">{{ 'Analyze message' if demo_mode else 'Analyze and create ticket' }} <span aria-hidden="true">→</span></button>
+    </form>
+  </article>
+  <article class="card">
+    <p class="eyebrow">02 / Try the flow</p><h2>Pick a scenario</h2>
+    <p class="muted">Start with the outage, then contrast it with an ambiguous ticket.</p>
+    <div class="scenario-list">
+      {% for idx, label, desc in [(0,'Production outage','Impact signal + related incident'), (2,'Duplicate charge','Finance route + payment disruption'), (4,'Ambiguous message','Low evidence; a human should review')] %}
+      <form method="post" action="{{ url_for('main.analyze') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button name="sample" value="{{ idx }}" class="scenario" type="submit"><span><b>{{ label }}</b><small>{{ desc }}</small></span><span aria-hidden="true">↗</span></button>
+      </form>
+      {% endfor %}
     </div>
-
-    <div class="max-w-4xl mx-auto bg-slate-800 p-8 rounded-2xl">
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% for category, message in messages %}
-                <div class="mb-5 p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300">
-                    {{ message }}
-                </div>
-            {% endfor %}
-        {% endwith %}
-
-        <form action="{{ url_for('main.analyze') }}" method="POST">
-            <label for="email" class="block mb-4 text-lg font-semibold">
-                Paste Support Email
-            </label>
-            <textarea
-                id="email"
-                name="email"
-                rows="10"
-                class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-white"
-                placeholder="Enter support email here..."
-                required
-            ></textarea>
-            <button
-                type="submit"
-                class="mt-6 w-full bg-cyan-500 hover:bg-cyan-600 py-4 rounded-xl text-lg font-bold">
-                Analyze Ticket
-            </button>
-        </form>
-    </div>
-</div>
+  </article>
+</section>
 {% endblock %}

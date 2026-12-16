@@ -1,0 +1,34 @@
+{% macro evidence(result) %}
+<section class="card">
+  <p class="eyebrow">Recommendation · Not a final decision</p>
+  <h2>{{ result.category }}</h2>
+  <p class="muted">Suggested destination: <strong>{{ result.team }}</strong></p>
+  <div class="facts">
+    <div><small>Urgency rule</small><b>{{ result.urgency }}</b><span>{{ result.signal.label }}</span></div>
+    <div><small>Top category score</small><b>{{ '%.1f'|format(result.confidence) }}%</b><span>Uncalibrated model score</span></div>
+    <div><small>Lead over second category</small><b>{{ '%.1f'|format(result.margin) }} pts</b><span>Small leads need a closer look</span></div>
+  </div>
+  {% if result.review_reasons %}
+  <p class="notice warning"><strong>Manual review:</strong> {{ result.review_reasons|join(' · ') }}</p>
+  {% endif %}
+  <p class="muted">Impact evidence: {% if result.signal.match %}<mark>{{ result.signal.match }}</mark>{% else %}No matched phrase.{% endif %}</p>
+  <p class="muted">Words supporting the top category:</p>
+  <div class="chips">
+    {% for term in result.terms %}<span class="chip">{{ term }}</span>{% else %}<span class="muted">No positive word features to show.</span>{% endfor %}
+  </div>
+  <details><summary>View alternative categories</summary><ol class="score-list">
+    {% for item in result.alternatives %}<li><span>{{ item.label }}</span><meter aria-label="{{ item.label }} model score" min="0" max="100" value="{{ item.score }}">{{ item.score }}%</meter><span>{{ item.score }}%</span></li>{% endfor %}
+  </ol></details>
+</section>
+{% endmacro %}
+{% macro related(matches) %}
+<section class="card">
+  <p class="eyebrow">Possible duplicates</p><h2>Related reports</h2>
+  <p class="muted">Text similarity against the latest 150 tickets. Review before treating reports as the same incident.</p>
+  <ul class="related-list">
+    {% for match in matches %}
+    <li><a href="{{ url_for('main.ticket_detail', ticket_id=match.id) }}"><b>#{{ match.id }} · {{ match.similarity }}% similar</b><span>{{ match.preview }}</span></a></li>
+    {% else %}<li class="muted">No strong text match found.</li>{% endfor %}
+  </ul>
+</section>
+{% endmacro %}
